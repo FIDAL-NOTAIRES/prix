@@ -112,7 +112,7 @@ export default async function handler(req, res) {
   }
 
   try {
-    const rep = await fetch('https://api.anthropic.com/v1/messages', {
+    const rep = await fetchIA('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -147,4 +147,23 @@ export default async function handler(req, res) {
   } catch (e) {
     return res.status(502).json({ erreur: String(e && e.message ? e.message : e) });
   }
+}
+
+
+/* PLAFOND MENSUEL DES APPELS PAYANTS (18/12/2026, JFD) — tenu par MORNING (/api/plafond) : 10 $ puis paliers de 5 $.
+   Palier atteint et non validé par Jean-François Dumetz : l'appel à l'IA n'est pas fait, une réponse « refusée » (429)
+   portant le motif est rendue à la place, et l'outil l'affiche comme toute erreur du service. Lecture gardée 60 s ;
+   si MORNING ne répond pas, l'appel se fait normalement (une panne du relevé ne bloque pas l'étude). */
+let _plafondLu = null;
+async function fetchIA(url, options) {
+  if (!_plafondLu || Date.now() - _plafondLu.le > 60000) {
+    let bloque = false;
+    try { const r = await fetch("https://connexion-omega.vercel.app/api/plafond", { signal: AbortSignal.timeout(5000) }); if (r.ok) bloque = !!(await r.json()).en_attente; } catch (e) { /* MORNING muet : on continue */ }
+    _plafondLu = { le: Date.now(), bloque };
+  }
+  if (_plafondLu.bloque) {
+    const message = "Plafond mensuel des appels payants atteint : en attente de validation par Jean-François Dumetz dans MORNING.";
+    return new Response(JSON.stringify({ type: "error", error: { type: "plafond", message } }), { status: 429, headers: { "Content-Type": "application/json" } });
+  }
+  return fetch(url, options);
 }
